@@ -21,6 +21,7 @@ internal class UsageTracker(
     totals: DailyTotals,
     private var screenOn: Boolean,
     private var unlocked: Boolean,
+    var locked: Set<String> = emptySet(),
 ) {
     var time = start
         private set
@@ -35,6 +36,9 @@ internal class UsageTracker(
             return first.takeIf { resumed.all { (pkg, _) -> pkg == first } }
         }
 
+    val lockedApp: String?
+        get() = foreground?.takeIf { it in locked }
+
     val blockedApp: String?
         get() = foreground?.takeIf { pkg ->
             val limit = limits[pkg]
@@ -43,7 +47,7 @@ internal class UsageTracker(
 
     fun snapshot() = DailyTotals(day, used.toMap())
 
-    fun copy() = UsageTracker(time, limits, snapshot(), screenOn, unlocked).also {
+    fun copy() = UsageTracker(time, limits, snapshot(), screenOn, unlocked, locked).also {
         it.resumed.addAll(resumed)
     }
 
@@ -57,7 +61,7 @@ internal class UsageTracker(
         val since = maxOf(time, today.atStartOfDay(zone).toInstant().toEpochMilli())
         val pkg = foreground
         val limit = limits[pkg]
-        if (pkg != null && limit != null && until > since) {
+        if (pkg != null && pkg !in locked && limit != null && until > since) {
             val prior = used.getOrDefault(pkg, 0L)
             // Do not charge time spent behind the blocker, or erase use if the limit was lowered.
             if (prior < limit) used[pkg] = minOf(limit, prior + (until - since))
@@ -82,6 +86,10 @@ internal class UsageTracker(
 /** Re-read a short trailing window: usage events can arrive after their timestamp. */
 internal class UsageWindow(private val settled: UsageTracker) {
     val queryFrom get() = settled.time
+
+    fun setLocked(packages: Set<String>) {
+        settled.locked = packages
+    }
 
     fun evaluate(now: Long, zone: ZoneId, changes: List<UsageChange>): UsageTracker {
         val cutoff = maxOf(queryFrom, now - 3_000)

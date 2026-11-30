@@ -6,6 +6,26 @@ import java.time.LocalDate
 internal class LocalStore(context: Context) {
     private val config = context.getSharedPreferences("limits", Context.MODE_PRIVATE)
     private val usage = context.getSharedPreferences("daily_usage", Context.MODE_PRIVATE)
+    private val locks = context.getSharedPreferences("app_locks", Context.MODE_PRIVATE)
+    private val monitoring = context.getSharedPreferences("monitoring", Context.MODE_PRIVATE)
+
+    fun isMonitoringEnabled(): Boolean = monitoring.getBoolean("enabled", true)
+
+    fun setMonitoringEnabled(enabled: Boolean) {
+        monitoring.edit().putBoolean("enabled", enabled).apply()
+    }
+
+    fun isSettingsLocked(): Boolean = locks.getBoolean("settings", true)
+
+    fun setSettingsLocked(locked: Boolean) {
+        locks.edit().putBoolean("settings", locked).apply()
+    }
+
+    fun isPlayStoreLocked(): Boolean = locks.getBoolean("play_store", true)
+
+    fun setPlayStoreLocked(locked: Boolean) {
+        locks.edit().putBoolean("play_store", locked).apply()
+    }
 
     fun limits(): Map<String, Int> = config.all.keys.associateWith { config.getInt(it, 0) }
 

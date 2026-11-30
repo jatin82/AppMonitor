@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.telecom.TelecomManager
 
 internal const val CHANNEL_ID = "monitor"
+internal const val PLAY_STORE_PACKAGE = "com.android.vending"
 internal data class AppChoice(val pkg: String, val label: String)
 internal data class Access(val usage: Boolean, val overlay: Boolean, val notification: Boolean) {
     val ready get() = usage && overlay && notification
@@ -32,6 +33,19 @@ internal fun Context.access(): Access {
         notifications.areNotificationsEnabled() &&
             (notifications.getNotificationChannel(CHANNEL_ID)?.importance ?: 0) > 0,
     )
+}
+
+internal fun Context.settingsPackages(): Set<String> {
+    val resolved = packageManager.queryIntentActivities(Intent(Settings.ACTION_SETTINGS), 0)
+        .map { it.activityInfo.packageName }
+        .toSet()
+    return resolved.ifEmpty { setOf("com.android.settings") }
+}
+
+internal fun Context.appLabel(pkg: String, fallback: String): String = try {
+    packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+} catch (_: Exception) {
+    fallback
 }
 
 internal fun Context.eligibleApps(): List<AppChoice> {

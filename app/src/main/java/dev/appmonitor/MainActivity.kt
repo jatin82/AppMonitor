@@ -34,12 +34,19 @@ class MainActivity : ComponentActivity() {
     private val appLock by viewModels<AppLock>()
     private var grants by mutableStateOf(Access(false, false, false))
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        refreshAccess()
+    }
+
+    private fun refreshAccess() {
         grants = access()
+        if (grants.ready && LocalStore(this).isMonitoringEnabled() && !MonitorService.status.value.running) {
+            startForegroundService(Intent(this, MonitorService::class.java))
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        grants = access()
+        refreshAccess()
     }
 
     override fun onStop() {
@@ -88,6 +95,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val status by MonitorService.status.collectAsState()
                 var limits by remember { mutableStateOf(store.limits()) }
+                var settingsLocked by remember { mutableStateOf(store.isSettingsLocked()) }
+                var playStoreLocked by remember { mutableStateOf(store.isPlayStoreLocked()) }
                 var apps by remember { mutableStateOf<List<AppChoice>?>(null) }
                 var editing by remember { mutableStateOf<AppChoice?>(null) }
                 LaunchedEffect(Unit) { apps = withContext(Dispatchers.IO) { eligibleApps() } }
@@ -106,7 +115,9 @@ class MainActivity : ComponentActivity() {
                         item {
                             status.message?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
                             Button(
-                                enabled = status.running || (grants.ready && apps.orEmpty().any { it.pkg in limits }),
+                                enabled = status.running || (
+                                    grants.ready && (settingsLocked || playStoreLocked || apps.orEmpty().any { it.pkg in limits })
+                                ),
                                 onClick = {
                                     val intent = Intent(this@MainActivity, MonitorService::class.java)
                                     if (status.running) startService(intent.setAction(MonitorService.STOP))
@@ -122,6 +133,22 @@ class MainActivity : ComponentActivity() {
                             openSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                         } }
                         item { AccessRow(R.string.notifications, R.string.notification_detail, grants.notification, ::notificationSetup) }
+                        item {
+                            Text(stringResource(R.string.locked_apps), style = MaterialTheme.typography.titleLarge)
+                            Text(stringResource(R.string.locked_apps_detail), style = MaterialTheme.typography.bodyMedium)
+                        }
+                        item {
+                            LockRow(R.string.settings_app, settingsLocked) { locked ->
+                                store.setSettingsLocked(locked)
+                                settingsLocked = locked
+                            }
+                        }
+                        item {
+                            LockRow(R.string.play_store_app, playStoreLocked) { locked ->
+                                store.setPlayStoreLocked(locked)
+                                playStoreLocked = locked
+                            }
+                        }
                         item {
                             Text(stringResource(R.string.apps), style = MaterialTheme.typography.titleLarge)
                             if (status.running) Text(stringResource(R.string.edit_paused))
@@ -149,6 +176,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LockRow(title: Int, locked: Boolean, onToggle: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Switch(checked = locked, onCheckedChange = onToggle)
     }
 }
 

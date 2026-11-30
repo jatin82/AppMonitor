@@ -17,7 +17,23 @@ internal class LimitOverlay(private val context: Context) {
     private var showing: String? = null
 
     fun show(app: AppChoice, minutes: Int) {
-        if (showing == app.pkg) return
+        showPanel(
+            key = "limit:${app.pkg}",
+            title = context.getString(R.string.block_title, app.label),
+            detail = context.getString(R.string.block_detail, minutes),
+        )
+    }
+
+    fun showLocked(pkg: String, label: String) {
+        showPanel(
+            key = "locked:$pkg",
+            title = context.getString(R.string.locked_title, label),
+            detail = context.getString(R.string.locked_detail, label),
+        )
+    }
+
+    private fun showPanel(key: String, title: String, detail: String) {
+        if (showing == key) return
         hide()
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -33,8 +49,8 @@ internal class LimitOverlay(private val context: Context) {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
         }
-        panel.addView(text(context.getString(R.string.block_title, app.label), 26f))
-        panel.addView(text(context.getString(R.string.block_detail, minutes), 18f))
+        panel.addView(text(title, 26f))
+        panel.addView(text(detail, 18f))
         panel.addView(Button(context).apply {
             setText(R.string.home)
             setOnClickListener {
@@ -50,7 +66,7 @@ internal class LimitOverlay(private val context: Context) {
         )
         windows.addView(panel, params)
         view = panel
-        showing = app.pkg
+        showing = key
     }
 
     fun hide() {
