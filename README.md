@@ -21,11 +21,12 @@ adb -s 192.168.137.4:34783 shell am start -n dev.appmonitor/.MainActivity
 Enter the configured admin password to open AppMonitor. The controls lock again when you leave the app, including to visit system Settings. Rotating the screen does not end an unlocked session. The app verifies the password locally against a fixed salted hash; the plaintext password is not bundled. Locking does not stop monitoring, and the notification's **Stop monitoring** action remains available without unlocking.
 
 1. In AppMonitor, enable **Usage access**, **Display over other apps**, and **Notifications**, including the **App monitoring** channel.
-2. Tap **No limit** beside an app, enter its allowance and save. Tap **Start monitoring**.
-3. Use that app until time runs out. The limit screen offers **Go Home**. Other apps are unaffected; returning to the exhausted app shows the screen again.
-4. **Stop monitoring** in the notification or in AppMonitor removes the screen and pauses accounting. Start again to use the remaining allowance. Stop before editing limits.
+2. **Settings** and **Play Store** are locked by default under **Locked apps** once monitoring starts. Toggle either switch off inside AppMonitor to unlock it (even while monitoring is running).
+3. Tap **No limit** beside an app, enter its allowance and save. Tap **Start monitoring**.
+4. Use a limited app until time runs out, or open a locked app. The blocking screen offers **Go Home**. Other apps are unaffected; returning to a blocked app shows the screen again.
+5. **Stop monitoring** in the notification or in AppMonitor removes the screen and pauses accounting. Start again to use the remaining allowance. Stop before editing daily allowances.
 
-All data stays on the device. AppMonitor does not request internet access, Accessibility access, device ownership, or broad package visibility. Home, Settings, phone handlers, and AppMonitor itself are excluded.
+All data stays on the device. AppMonitor does not request internet access, Accessibility access, device ownership, or broad package visibility. Home, phone handlers, and AppMonitor itself are excluded from locking and limits; Settings is excluded from daily limits and controlled via **Locked apps**.
 
 ## Enforcement limits
 

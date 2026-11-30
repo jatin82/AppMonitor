@@ -23,6 +23,12 @@
     <string name="running">Monitoring is on</string>
     <string name="instructions">Choose apps and give each a daily allowance. Only unlocked use while monitoring is on counts. Allowances reset at local midnight.</string>
     <string name="apps">Daily app limits</string>
+    <string name="locked_apps">Locked apps</string>
+    <string name="locked_apps_detail">Locked by default while monitoring is on. Toggle off here to unlock.</string>
+    <string name="settings_app">Settings</string>
+    <string name="play_store_app">Play Store</string>
+    <string name="locked_title">%1$s is locked</string>
+    <string name="locked_detail">Unlock %1$s in AppMonitor to use it.</string>
     <string name="edit_paused">Stop monitoring to edit allowances.</string>
     <string name="loading">Loading apps…</string>
     <string name="no_apps">No eligible apps found.</string>
@@ -39,5 +45,5 @@
     <string name="access_lost">Monitoring stopped. Check usage access, overlay access, and notification settings.</string>
     <string name="events_unavailable">Monitoring stopped because Android could not provide usage events. Unlock the phone and start again.</string>
     <string name="settings_unavailable">This device could not open that settings screen. Open system Settings manually.</string>
-    <string name="no_limits">Monitoring needs at least one eligible app with a limit.</string>
+    <string name="no_limits">Monitoring needs at least one locked app or daily limit.</string>
 </resources>

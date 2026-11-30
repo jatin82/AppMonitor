@@ -44,8 +44,15 @@ class MonitorService : Service() {
     private val observations = mutableListOf<UsageChange>()
     private var apps = emptyMap<String, AppChoice>()
     private var minutes = emptyMap<String, Int>()
+    private var settingsPkgs = emptySet<String>()
+    private var lockLabels = emptyMap<String, String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun currentLocked(): Set<String> = buildSet {
+        if (store.isSettingsLocked()) addAll(settingsPkgs)
+        if (store.isPlayStoreLocked()) add(PLAY_STORE_PACKAGE)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
@@ -59,17 +66,30 @@ class MonitorService : Service() {
                 try {
                     if (!access().ready) { finishMonitoring(R.string.access_lost); return@launch }
                     apps = withContext(Dispatchers.IO) { eligibleApps().associateBy { it.pkg } }
+                    settingsPkgs = withContext(Dispatchers.IO) { settingsPackages() }
+                    lockLabels = withContext(Dispatchers.IO) {
+                        buildMap {
+                            settingsPkgs.forEach { put(it, appLabel(it, getString(R.string.settings_app))) }
+                            put(PLAY_STORE_PACKAGE, appLabel(PLAY_STORE_PACKAGE, getString(R.string.play_store_app)))
+                        }
+                    }
                     minutes = store.limits().filterKeys { it in apps }
-                    if (minutes.isEmpty()) { finishMonitoring(R.string.no_limits); return@launch }
+                    if (minutes.isEmpty() && currentLocked().isEmpty()) {
+                        finishMonitoring(R.string.no_limits)
+                        return@launch
+                    }
                     while (isActive) {
                         if (!access().ready) { finishMonitoring(R.string.access_lost); return@launch }
                         val now = System.currentTimeMillis()
                         val elapsed = SystemClock.elapsedRealtime()
                         val zone = ZoneId.systemDefault()
+                        val locked = currentLocked()
                         if (window == null || now < lastWall || abs((now - lastWall) - (elapsed - lastElapsed)) > 5_000) {
                             val history = withContext(Dispatchers.IO) { source.read(now - 300_000, now) }
                             if (history == null) { finishMonitoring(R.string.events_unavailable); return@launch }
-                            seed(now, zone, history)
+                            seed(now, zone, history, locked)
+                        } else {
+                            checkNotNull(window).setLocked(locked)
                         }
                         val from = checkNotNull(window).queryFrom
                         val changes = withContext(Dispatchers.IO) { source.read(from, now) }
@@ -77,14 +97,22 @@ class MonitorService : Service() {
                         val live = evaluate(now, zone, changes)
                         lastWall = now
                         lastElapsed = elapsed
-                        val blocked = live.blockedApp?.takeIf { lastScreenOn && lastUnlocked }
-                        if (blocked == null) overlay.hide()
-                        else overlay.show(apps.getValue(blocked), minutes.getValue(blocked))
+                        val interactive = lastScreenOn && lastUnlocked
+                        val lockedPkg = live.lockedApp?.takeIf { interactive }
+                        val blockedPkg = live.blockedApp?.takeIf { interactive }
+                        when {
+                            lockedPkg != null -> overlay.showLocked(
+                                lockedPkg,
+                                lockLabels[lockedPkg] ?: apps[lockedPkg]?.label ?: lockedPkg,
+                            )
+                            blockedPkg != null -> overlay.show(apps.getValue(blockedPkg), minutes.getValue(blockedPkg))
+                            else -> overlay.hide()
+                        }
                         if (elapsed - lastSave >= 5_000) {
                             save()
                             lastSave = elapsed
                         }
-                        delay(if (lastScreenOn && lastUnlocked) 750L else 2_000L)
+                        delay(if (interactive) 750L else 2_000L)
                     }
                 } catch (e: SecurityException) {
                     Log.w("AppMonitor", "Monitoring access denied", e)
@@ -98,12 +126,12 @@ class MonitorService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun seed(now: Long, zone: ZoneId, history: List<UsageChange>) {
+    private fun seed(now: Long, zone: ZoneId, history: List<UsageChange>, locked: Set<String>) {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val totals = latest?.takeIf { it.day == today } ?: store.totals(today)
         lastScreenOn = getSystemService(PowerManager::class.java).isInteractive
         lastUnlocked = !getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        val tracker = UsageTracker(now, minutes.mapValues { it.value * 60_000L }, totals, lastScreenOn, lastUnlocked)
+        val tracker = UsageTracker(now, minutes.mapValues { it.value * 60_000L }, totals, lastScreenOn, lastUnlocked, locked)
         // Establish foreground activities, but never bill history from before Start.
         history.filter { it.transition in activityTransitions }.forEach { tracker.apply(it.copy(time = now), zone) }
         window = UsageWindow(tracker)

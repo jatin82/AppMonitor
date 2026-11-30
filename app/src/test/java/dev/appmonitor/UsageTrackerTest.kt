@@ -77,4 +77,29 @@ class UsageTrackerTest {
         assertEquals(1_000L, next.snapshot().used.getValue("a"))
         assertNull(next.blockedApp)
     }
+
+    @Test fun lockedAppsBlockImmediatelyWithoutConsumingAllowanceAndCanUnlockLive() {
+        val window = UsageWindow(UsageTracker(start, limits, empty(start), true, true, setOf("a", "settings")))
+        val openSettings = UsageChange(start, Transition.RESUME, "settings", "Main")
+        val lockedSettings = window.evaluate(start + minute, zone, listOf(openSettings))
+        assertEquals("settings", lockedSettings.lockedApp)
+
+        window.setLocked(setOf("a"))
+        val unlockedSettings = window.evaluate(start + 2 * minute, zone, emptyList())
+        assertNull(unlockedSettings.lockedApp)
+
+        val switchToA = listOf(
+            UsageChange(start + 2 * minute, Transition.PAUSE, "settings", "Main"),
+            UsageChange(start + 2 * minute, Transition.RESUME, "a", "Main"),
+        )
+        val lockedA = window.evaluate(start + 3 * minute, zone, switchToA)
+        assertEquals("a", lockedA.lockedApp)
+        assertNull(lockedA.blockedApp)
+        assertEquals(0L, lockedA.snapshot().used.getOrDefault("a", 0L))
+
+        window.setLocked(emptySet())
+        val unlockedA = window.evaluate(start + 4 * minute, zone, emptyList())
+        assertNull(unlockedA.lockedApp)
+        assertTrue(unlockedA.snapshot().used.getValue("a") >= minute)
+    }
 }
