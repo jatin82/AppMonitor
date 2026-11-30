@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <queries>
         <intent>
@@ -30,10 +31,15 @@
         <activity android:name=".BlockActivity" android:exported="false"
             android:excludeFromRecents="true" android:launchMode="singleInstance"
             android:taskAffinity="" />
+        <receiver android:name=".BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <service android:name=".MonitorService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-started, on-device daily app time monitoring and limit overlay while the phone is in use" />
+                android:value="On-device daily app time monitoring and limit overlay, enabled by default and restarted after device boot" />
         </service>
     </application>
 </manifest>

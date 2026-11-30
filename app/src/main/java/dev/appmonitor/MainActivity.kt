@@ -34,12 +34,19 @@ class MainActivity : ComponentActivity() {
     private val appLock by viewModels<AppLock>()
     private var grants by mutableStateOf(Access(false, false, false))
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        refreshAccess()
+    }
+
+    private fun refreshAccess() {
         grants = access()
+        if (grants.ready && LocalStore(this).isMonitoringEnabled() && !MonitorService.status.value.running) {
+            startForegroundService(Intent(this, MonitorService::class.java))
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        grants = access()
+        refreshAccess()
     }
 
     override fun onStop() {

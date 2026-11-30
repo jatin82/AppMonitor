@@ -59,6 +59,7 @@ class MonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
+            store.setMonitoringEnabled(false)
             finishMonitoring(null, flush = true)
         } else if (intent?.action == REPOST) {
             if (worker != null) {
@@ -67,6 +68,7 @@ class MonitorService : Service() {
                 stopSelf(startId)
             }
         } else if (worker == null) {
+            store.setMonitoringEnabled(true)
             createChannel()
             val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
             startForeground(1, notification(), type)

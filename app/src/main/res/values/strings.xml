@@ -21,7 +21,7 @@
     <string name="enable">Enable</string>
     <string name="paused">Monitoring is off</string>
     <string name="running">Monitoring is on</string>
-    <string name="instructions">Choose apps and give each a daily allowance. Only unlocked use while monitoring is on counts. Allowances reset at local midnight.</string>
+    <string name="instructions">Monitoring is enabled by default and turns back on after a phone restart. Choose apps and give each a daily allowance. Only unlocked use while monitoring is on counts. Allowances reset at local midnight.</string>
     <string name="apps">Daily app limits</string>
     <string name="locked_apps">Locked apps</string>
     <string name="locked_apps_detail">Locked by default while monitoring is on. Toggle off here to unlock.</string>
