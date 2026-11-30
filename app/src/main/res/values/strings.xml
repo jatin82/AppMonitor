@@ -16,7 +16,7 @@
     <string name="overlay_access">Display over other apps</string>
     <string name="overlay_detail">Shows the limit screen when an allowance runs out.</string>
     <string name="notifications">Notifications</string>
-    <string name="notification_detail">Keeps the monitoring notification and Stop action available.</string>
+    <string name="notification_detail">Keeps the ongoing monitoring notification visible.</string>
     <string name="granted">Allowed</string>
     <string name="enable">Enable</string>
     <string name="paused">Monitoring is off</string>

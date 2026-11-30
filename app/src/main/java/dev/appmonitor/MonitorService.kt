@@ -2,7 +2,6 @@ package dev.appmonitor
 
 import android.app.KeyguardManager
 import android.app.Notification
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -37,6 +36,7 @@ class MonitorService : Service() {
     private var latest: DailyTotals? = null
     private var saved: DailyTotals? = null
     private var lastSave = 0L
+    private var lastBlockLaunch = 0L
     private var lastWall = 0L
     private var lastElapsed = 0L
     private var lastScreenOn = false
@@ -101,6 +101,14 @@ class MonitorService : Service() {
                         val lockedPkg = live.lockedApp?.takeIf { interactive }
                         val blockedPkg = live.blockedApp?.takeIf { interactive }
                         when {
+                            lockedPkg != null && lockedPkg in settingsPkgs -> {
+                                overlay.hide()
+                                if (elapsed - lastBlockLaunch >= 500L) {
+                                    lastBlockLaunch = elapsed
+                                    val label = lockLabels[lockedPkg] ?: getString(R.string.settings_app)
+                                    startActivity(BlockActivity.intent(this@MonitorService, label))
+                                }
+                            }
                             lockedPkg != null -> overlay.showLocked(
                                 lockedPkg,
                                 lockLabels[lockedPkg] ?: apps[lockedPkg]?.label ?: lockedPkg,
@@ -112,7 +120,7 @@ class MonitorService : Service() {
                             save()
                             lastSave = elapsed
                         }
-                        delay(if (interactive) 750L else 2_000L)
+                        delay(if (interactive) 400L else 2_000L)
                     }
                 } catch (e: SecurityException) {
                     Log.w("AppMonitor", "Monitoring access denied", e)
@@ -185,15 +193,10 @@ class MonitorService : Service() {
     }
 
     private fun notification(): Notification {
-        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
-        val stop = PendingIntent.getService(this, 1, Intent(this, MonitorService::class.java).setAction(STOP), flags)
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_monitor).setContentTitle(getString(R.string.notification_title))
-            .setContentText(getString(R.string.notification_text)).setContentIntent(open)
+            .setContentText(getString(R.string.notification_text))
             .setOngoing(true).setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null, getString(R.string.stop), stop).build())
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return builder.build()
     }
