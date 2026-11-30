@@ -20,6 +20,8 @@ adb -s 192.168.137.4:34783 shell am start -n dev.appmonitor/.MainActivity
 
 Enter the configured admin password to open AppMonitor. The controls lock again when you leave the app, including to visit system Settings. Rotating the screen does not end an unlocked session. The app verifies the password locally against a fixed salted hash; the plaintext password is not bundled. Locking does not stop monitoring.
 
+While monitoring is active, expand the notification and tap **Stop monitoring** to open the password screen. After unlocking, tap **Stop monitoring** in the app to confirm. Opening or dismissing the prompt does not stop the service, and tapping the notification body does not open the app.
+
 1. In AppMonitor, enable **Usage access**, **Display over other apps**, and **Notifications**, including the **App monitoring** channel.
 2. **Settings** and **Play Store** are locked by default under **Locked apps** once monitoring starts. Toggle either switch off inside AppMonitor to unlock it (even while monitoring is running).
 3. Monitoring is enabled by default and starts when you return to AppMonitor with all required access granted. To set daily allowances, stop monitoring, tap **No limit** beside an app, enter its allowance and save, then tap **Start monitoring**.

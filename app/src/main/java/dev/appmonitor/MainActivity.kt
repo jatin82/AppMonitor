@@ -31,6 +31,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        internal const val AUTHENTICATE_FOR_CONTROLS = "dev.appmonitor.AUTHENTICATE_FOR_CONTROLS"
+    }
+
     private val appLock by viewModels<AppLock>()
     private var grants by mutableStateOf(Access(false, false, false))
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -47,6 +51,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshAccess()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == AUTHENTICATE_FOR_CONTROLS) appLock.lock()
     }
 
     override fun onStop() {

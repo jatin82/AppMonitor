@@ -204,6 +204,13 @@ class MonitorService : Service() {
     }
 
     private fun notification(): Notification {
+        val openControls = PendingIntent.getActivity(
+            this,
+            1,
+            Intent(this, MainActivity::class.java).setAction(MainActivity.AUTHENTICATE_FOR_CONTROLS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
         val repost = PendingIntent.getService(
             this,
             2,
@@ -215,6 +222,7 @@ class MonitorService : Service() {
             .setContentText(getString(R.string.notification_text))
             .setOngoing(true).setOnlyAlertOnce(true)
             .setDeleteIntent(repost)
+            .addAction(Notification.Action.Builder(null, getString(R.string.stop), openControls).build())
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return builder.build()
     }
