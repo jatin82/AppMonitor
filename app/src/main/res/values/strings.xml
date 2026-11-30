@@ -8,6 +8,7 @@
     <string name="channel_name">App monitoring</string>
     <string name="notification_title">App limits are on</string>
     <string name="notification_text">Counting selected apps until their daily limits.</string>
+    <string name="notification_paused_text">Monitoring is off. Checking for remote updates.</string>
     <string name="stop">Stop monitoring</string>
     <string name="start">Start monitoring</string>
     <string name="setup">Allow access</string>

@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
 
     private val appLock by viewModels<AppLock>()
     private var grants by mutableStateOf(Access(false, false, false))
+    private var resumeTick by mutableIntStateOf(0)
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshAccess()
     }
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshAccess()
+        resumeTick++
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -97,18 +99,34 @@ class MainActivity : ComponentActivity() {
         val store = LocalStore(this)
         setContent {
             MaterialTheme {
+                LaunchedEffect(resumeTick) {
+                    val remote = ControlSync.pullAndApply(this@MainActivity) ?: return@LaunchedEffect
+                    val intent = Intent(this@MainActivity, MonitorService::class.java)
+                    if (remote.monitor && grants.ready && !MonitorService.status.value.running) {
+                        startForegroundService(intent)
+                    } else if (!remote.monitor && MonitorService.status.value.running) {
+                        startService(intent.setAction(MonitorService.STOP))
+                    }
+                }
                 if (!appLock.unlocked) {
                     val visit = appLock.visit
                     key(visit) { UnlockScreen { password -> appLock.unlock(password, visit) } }
                     return@MaterialTheme
                 }
                 val status by MonitorService.status.collectAsState()
+                val synced by ControlSync.latest.collectAsState()
                 var limits by remember { mutableStateOf(store.limits()) }
                 var settingsLocked by remember { mutableStateOf(store.isSettingsLocked()) }
                 var playStoreLocked by remember { mutableStateOf(store.isPlayStoreLocked()) }
                 var apps by remember { mutableStateOf<List<AppChoice>?>(null) }
                 var editing by remember { mutableStateOf<AppChoice?>(null) }
                 LaunchedEffect(Unit) { apps = withContext(Dispatchers.IO) { eligibleApps() } }
+                LaunchedEffect(synced) {
+                    synced?.let {
+                        settingsLocked = it.settings
+                        playStoreLocked = it.playStore
+                    }
+                }
                 Surface(Modifier.fillMaxSize()) {
                     LazyColumn(
                         modifier = Modifier.safeDrawingPadding(),
@@ -124,13 +142,18 @@ class MainActivity : ComponentActivity() {
                         item {
                             status.message?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
                             Button(
-                                enabled = status.running || (
-                                    grants.ready && (settingsLocked || playStoreLocked || apps.orEmpty().any { it.pkg in limits })
-                                ),
+                                enabled = status.running || grants.ready,
                                 onClick = {
                                     val intent = Intent(this@MainActivity, MonitorService::class.java)
-                                    if (status.running) startService(intent.setAction(MonitorService.STOP))
-                                    else startForegroundService(intent)
+                                    if (status.running) {
+                                        store.setMonitoringEnabled(false)
+                                        ControlSync.pushAsync(this@MainActivity, store.controls())
+                                        startService(intent.setAction(MonitorService.STOP))
+                                    } else {
+                                        store.setMonitoringEnabled(true)
+                                        ControlSync.pushAsync(this@MainActivity, store.controls())
+                                        startForegroundService(intent)
+                                    }
                                 },
                             ) { Text(stringResource(if (status.running) R.string.stop else R.string.start)) }
                         }
@@ -150,12 +173,14 @@ class MainActivity : ComponentActivity() {
                             LockRow(R.string.settings_app, settingsLocked) { locked ->
                                 store.setSettingsLocked(locked)
                                 settingsLocked = locked
+                                ControlSync.pushAsync(this@MainActivity, store.controls())
                             }
                         }
                         item {
                             LockRow(R.string.play_store_app, playStoreLocked) { locked ->
                                 store.setPlayStoreLocked(locked)
                                 playStoreLocked = locked
+                                ControlSync.pushAsync(this@MainActivity, store.controls())
                             }
                         }
                         item {

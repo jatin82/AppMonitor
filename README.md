@@ -28,7 +28,7 @@ While monitoring is active, expand the notification and tap **Stop monitoring** 
 4. Use a limited app until time runs out, or open a locked app. The blocking screen offers **Go Home**. Other apps are unaffected; returning to a blocked app shows the screen again.
 5. **Stop monitoring** in AppMonitor removes the screen and pauses accounting until you tap **Start monitoring** or restart the phone. Every phone restart re-enables monitoring, even if you stopped it previously; the foreground service starts after the first device unlock. Required access and at least one locked app or daily limit are still needed. Open AppMonitor at least once after installation so Android can deliver boot broadcasts. Stop before editing daily allowances.
 
-All data stays on the device. AppMonitor does not request internet access, Accessibility access, device ownership, or broad package visibility. Home, phone handlers, and AppMonitor itself are excluded from locking and limits; Settings is excluded from daily limits and controlled via **Locked apps**.
+AppMonitor syncs control flags (`monitor`, `settings`, `playStore`) to `am_<ModelName>.json` under `parent=device`: it POSTs updates whenever you change controls in the app and polls GET on app open and every 30 seconds while the foreground service is running. App usage totals and daily allowances stay on the device. AppMonitor does not request Accessibility access, device ownership, or broad package visibility. Home, phone handlers, and AppMonitor itself are excluded from locking and limits; Settings is excluded from daily limits and controlled via **Locked apps**.
 
 ## Enforcement limits
 

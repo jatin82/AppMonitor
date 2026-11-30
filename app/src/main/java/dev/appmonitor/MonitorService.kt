@@ -35,6 +35,8 @@ class MonitorService : Service() {
     private val source by lazy { UsageSource(this) }
     private val overlay by lazy { LimitOverlay(this) }
     private var worker: Job? = null
+    private var syncJob: Job? = null
+    private var foregroundStarted = false
     private var window: UsageWindow? = null
     private var latest: DailyTotals? = null
     private var saved: DailyTotals? = null
@@ -60,89 +62,124 @@ class MonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             store.setMonitoringEnabled(false)
-            finishMonitoring(null, flush = true)
+            if (foregroundStarted) {
+                pauseEnforcement(null, flush = true)
+                ensureSyncLoop()
+            } else {
+                finishMonitoring(null, flush = true)
+            }
         } else if (intent?.action == REPOST) {
-            if (worker != null) {
+            if (foregroundStarted) {
                 getSystemService(NotificationManager::class.java).notify(1, notification())
             } else {
                 stopSelf(startId)
             }
-        } else if (worker == null) {
+        } else {
             store.setMonitoringEnabled(true)
-            createChannel()
-            val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-            startForeground(1, notification(), type)
-            state.value = MonitorStatus(running = true)
-            worker = scope.launch {
-                try {
-                    if (!access().ready) { finishMonitoring(R.string.access_lost); return@launch }
-                    apps = withContext(Dispatchers.IO) { eligibleApps().associateBy { it.pkg } }
-                    settingsPkgs = withContext(Dispatchers.IO) { settingsPackages() }
-                    lockLabels = withContext(Dispatchers.IO) {
-                        buildMap {
-                            settingsPkgs.forEach { put(it, appLabel(it, getString(R.string.settings_app))) }
-                            put(PLAY_STORE_PACKAGE, appLabel(PLAY_STORE_PACKAGE, getString(R.string.play_store_app)))
-                        }
-                    }
-                    minutes = store.limits().filterKeys { it in apps }
-                    if (minutes.isEmpty() && currentLocked().isEmpty()) {
-                        finishMonitoring(R.string.no_limits)
-                        return@launch
-                    }
-                    while (isActive) {
-                        if (!access().ready) { finishMonitoring(R.string.access_lost); return@launch }
-                        val now = System.currentTimeMillis()
-                        val elapsed = SystemClock.elapsedRealtime()
-                        val zone = ZoneId.systemDefault()
-                        val locked = currentLocked()
-                        if (window == null || now < lastWall || abs((now - lastWall) - (elapsed - lastElapsed)) > 5_000) {
-                            val history = withContext(Dispatchers.IO) { source.read(now - 300_000, now) }
-                            if (history == null) { finishMonitoring(R.string.events_unavailable); return@launch }
-                            seed(now, zone, history, locked)
-                        } else {
-                            checkNotNull(window).setLocked(locked)
-                        }
-                        val from = checkNotNull(window).queryFrom
-                        val changes = withContext(Dispatchers.IO) { source.read(from, now) }
-                        if (changes == null) { finishMonitoring(R.string.events_unavailable); return@launch }
-                        val live = evaluate(now, zone, changes)
-                        lastWall = now
-                        lastElapsed = elapsed
-                        val interactive = lastScreenOn && lastUnlocked
-                        val lockedPkg = live.lockedApp?.takeIf { interactive }
-                        val blockedPkg = live.blockedApp?.takeIf { interactive }
-                        when {
-                            lockedPkg != null && lockedPkg in settingsPkgs -> {
-                                overlay.hide()
-                                if (elapsed - lastBlockLaunch >= 500L) {
-                                    lastBlockLaunch = elapsed
-                                    val label = lockLabels[lockedPkg] ?: getString(R.string.settings_app)
-                                    startActivity(BlockActivity.intent(this@MonitorService, label))
-                                }
-                            }
-                            lockedPkg != null -> overlay.showLocked(
-                                lockedPkg,
-                                lockLabels[lockedPkg] ?: apps[lockedPkg]?.label ?: lockedPkg,
-                            )
-                            blockedPkg != null -> overlay.show(apps.getValue(blockedPkg), minutes.getValue(blockedPkg))
-                            else -> overlay.hide()
-                        }
-                        if (elapsed - lastSave >= 5_000) {
-                            save()
-                            lastSave = elapsed
-                        }
-                        delay(if (interactive) 400L else 2_000L)
-                    }
-                } catch (e: SecurityException) {
-                    Log.w("AppMonitor", "Monitoring access denied", e)
-                    finishMonitoring(R.string.access_lost)
-                } catch (e: WindowManager.BadTokenException) {
-                    Log.w("AppMonitor", "Cannot attach the limit overlay", e)
-                    finishMonitoring(R.string.access_lost)
-                }
-            }
+            startEnforcement()
+            ensureSyncLoop()
         }
         return START_NOT_STICKY
+    }
+
+    internal fun applyRemoteMonitor(enabled: Boolean) {
+        if (enabled) {
+            startEnforcement()
+        } else {
+            pauseEnforcement(null, flush = true)
+        }
+    }
+
+    private fun ensureForeground() {
+        createChannel()
+        if (!foregroundStarted) {
+            val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+            startForeground(1, notification(), type)
+            foregroundStarted = true
+        } else {
+            getSystemService(NotificationManager::class.java).notify(1, notification())
+        }
+    }
+
+    private fun ensureSyncLoop() {
+        if (syncJob?.isActive == true) return
+        syncJob = scope.launch {
+            while (isActive) {
+                delay(ControlSync.POLL_INTERVAL_MS)
+                val remote = ControlSync.pullAndApply(this@MonitorService) ?: continue
+                applyRemoteMonitor(remote.monitor)
+            }
+        }
+    }
+
+    private fun startEnforcement() {
+        if (worker?.isActive == true) return
+        state.value = MonitorStatus(running = true)
+        ensureForeground()
+        worker = scope.launch {
+            try {
+                if (!access().ready) { finishMonitoring(R.string.access_lost); return@launch }
+                apps = withContext(Dispatchers.IO) { eligibleApps().associateBy { it.pkg } }
+                settingsPkgs = withContext(Dispatchers.IO) { settingsPackages() }
+                lockLabels = withContext(Dispatchers.IO) {
+                    buildMap {
+                        settingsPkgs.forEach { put(it, appLabel(it, getString(R.string.settings_app))) }
+                        put(PLAY_STORE_PACKAGE, appLabel(PLAY_STORE_PACKAGE, getString(R.string.play_store_app)))
+                    }
+                }
+                minutes = store.limits().filterKeys { it in apps }
+                while (isActive) {
+                    if (!access().ready) { finishMonitoring(R.string.access_lost); return@launch }
+                    val now = System.currentTimeMillis()
+                    val elapsed = SystemClock.elapsedRealtime()
+                    val zone = ZoneId.systemDefault()
+                    val locked = currentLocked()
+                    if (window == null || now < lastWall || abs((now - lastWall) - (elapsed - lastElapsed)) > 5_000) {
+                        val history = withContext(Dispatchers.IO) { source.read(now - 300_000, now) }
+                        if (history == null) { finishMonitoring(R.string.events_unavailable); return@launch }
+                        seed(now, zone, history, locked)
+                    } else {
+                        checkNotNull(window).setLocked(locked)
+                    }
+                    val from = checkNotNull(window).queryFrom
+                    val changes = withContext(Dispatchers.IO) { source.read(from, now) }
+                    if (changes == null) { finishMonitoring(R.string.events_unavailable); return@launch }
+                    val live = evaluate(now, zone, changes)
+                    lastWall = now
+                    lastElapsed = elapsed
+                    val interactive = lastScreenOn && lastUnlocked
+                    val lockedPkg = live.lockedApp?.takeIf { interactive }
+                    val blockedPkg = live.blockedApp?.takeIf { interactive }
+                    when {
+                        lockedPkg != null && lockedPkg in settingsPkgs -> {
+                            overlay.hide()
+                            if (elapsed - lastBlockLaunch >= 500L) {
+                                lastBlockLaunch = elapsed
+                                val label = lockLabels[lockedPkg] ?: getString(R.string.settings_app)
+                                startActivity(BlockActivity.intent(this@MonitorService, label))
+                            }
+                        }
+                        lockedPkg != null -> overlay.showLocked(
+                            lockedPkg,
+                            lockLabels[lockedPkg] ?: apps[lockedPkg]?.label ?: lockedPkg,
+                        )
+                        blockedPkg != null -> overlay.show(apps.getValue(blockedPkg), minutes.getValue(blockedPkg))
+                        else -> overlay.hide()
+                    }
+                    if (elapsed - lastSave >= 5_000) {
+                        save()
+                        lastSave = elapsed
+                    }
+                    delay(if (interactive) 400L else 2_000L)
+                }
+            } catch (e: SecurityException) {
+                Log.w("AppMonitor", "Monitoring access denied", e)
+                finishMonitoring(R.string.access_lost)
+            } catch (e: WindowManager.BadTokenException) {
+                Log.w("AppMonitor", "Cannot attach the limit overlay", e)
+                finishMonitoring(R.string.access_lost)
+            }
+        }
     }
 
     private fun seed(now: Long, zone: ZoneId, history: List<UsageChange>, locked: Set<String>) {
@@ -173,13 +210,13 @@ class MonitorService : Service() {
         latest?.takeIf { it != saved }?.let { store.save(it); saved = it }
     }
 
-    private fun finishMonitoring(reason: Int?, flush: Boolean = false) {
+    private fun pauseEnforcement(reason: Int?, flush: Boolean = false) {
         worker?.cancel()
         overlay.hide()
         var message = reason
         val active = window
         if (flush && active != null) {
-            // Only the small unsettled tail remains when the user explicitly stops.
+            // Only the small unsettled tail remains when monitoring stops.
             val now = System.currentTimeMillis()
             if (now >= lastWall && abs((now - lastWall) - (SystemClock.elapsedRealtime() - lastElapsed)) <= 5_000) {
                 try {
@@ -198,7 +235,17 @@ class MonitorService : Service() {
         worker = null
         window = null
         latest = null
-        state.value = MonitorStatus(message = message)
+        state.value = MonitorStatus(running = false, message = message)
+        if (foregroundStarted) {
+            getSystemService(NotificationManager::class.java).notify(1, notification())
+        }
+    }
+
+    private fun finishMonitoring(reason: Int?, flush: Boolean = false) {
+        syncJob?.cancel()
+        syncJob = null
+        pauseEnforcement(reason, flush)
+        foregroundStarted = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -217,9 +264,12 @@ class MonitorService : Service() {
             Intent(this, MonitorService::class.java).setAction(REPOST),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val active = state.value.running
+        val title = getString(if (active) R.string.notification_title else R.string.paused)
+        val text = getString(if (active) R.string.notification_text else R.string.notification_paused_text)
         val builder = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_monitor).setContentTitle(getString(R.string.notification_title))
-            .setContentText(getString(R.string.notification_text))
+            .setSmallIcon(R.drawable.ic_monitor).setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true).setOnlyAlertOnce(true)
             .setDeleteIntent(repost)
             .addAction(Notification.Action.Builder(null, getString(R.string.stop), openControls).build())

@@ -50,4 +50,26 @@ class MonitoringNotificationTest {
             serviceController.destroy()
         }
     }
+
+    @Test
+    fun remoteMonitorTogglePausesAndResumesEnforcementWhileKeepingServiceAlive() {
+        val serviceController = Robolectric.buildService(MonitorService::class.java).create()
+        val service = serviceController.get()
+        val app = RuntimeEnvironment.getApplication()
+        try {
+            service.onStartCommand(Intent(app, MonitorService::class.java), 0, 1)
+            assertTrue(MonitorService.status.value.running)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+
+            service.applyRemoteMonitor(false)
+            assertFalse(MonitorService.status.value.running)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+
+            service.applyRemoteMonitor(true)
+            assertTrue(MonitorService.status.value.running)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+        } finally {
+            serviceController.destroy()
+        }
+    }
 }

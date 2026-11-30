@@ -27,6 +27,18 @@ internal class LocalStore(context: Context) {
         locks.edit().putBoolean("play_store", locked).apply()
     }
 
+    fun controls(): ControlState = ControlState(
+        monitor = isMonitoringEnabled(),
+        settings = isSettingsLocked(),
+        playStore = isPlayStoreLocked(),
+    )
+
+    fun applyControls(state: ControlState) {
+        setMonitoringEnabled(state.monitor)
+        setSettingsLocked(state.settings)
+        setPlayStoreLocked(state.playStore)
+    }
+
     fun limits(): Map<String, Int> = config.all.keys.associateWith { config.getInt(it, 0) }
 
     fun setLimit(pkg: String, minutes: Int?) {
