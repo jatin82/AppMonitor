@@ -1,0 +1,28 @@
+# AppMonitor
+
+A native Kotlin app for personal Android phones (Android 10 or newer). Choose launchable apps and give each a daily allowance in minutes. Time adds up across visits **only while monitoring is on, the screen is on, and the phone is unlocked**. Allowances reset at local midnight.
+
+## Run
+
+Open the project in Android Studio with JDK 17 and Android SDK Platform 36. To build and run the unit tests on Windows:
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+```
+
+Install the debug build on a connected test device with `.\gradlew.bat :app:installDebug`. Since `MainActivity` omits the launcher intent filter, open it via ADB (`adb shell am start -n dev.appmonitor/.MainActivity`) or another app.
+
+Enter the configured admin password to open AppMonitor. The controls lock again when you leave the app, including to visit system Settings. Rotating the screen does not end an unlocked session. The app verifies the password locally against a fixed salted hash; the plaintext password is not bundled. Locking does not stop monitoring, and the notification's **Stop monitoring** action remains available without unlocking.
+
+1. In AppMonitor, enable **Usage access**, **Display over other apps**, and **Notifications**, including the **App monitoring** channel.
+2. Tap **No limit** beside an app, enter its allowance and save. Tap **Start monitoring**.
+3. Use that app until time runs out. The limit screen offers **Go Home**. Other apps are unaffected; returning to the exhausted app shows the screen again.
+4. **Stop monitoring** in the notification or in AppMonitor removes the screen and pauses accounting. Start again to use the remaining allowance. Stop before editing limits.
+
+All data stays on the device. AppMonitor does not request internet access, Accessibility access, device ownership, or broad package visibility. Home, Settings, phone handlers, and AppMonitor itself are excluded.
+
+## Enforcement limits
+
+This is a user-controlled screen-time aid, not OS-level suspension. Android can delay usage events, and apps such as banking apps can hide third-party overlays. Ambiguous multi-window use is not charged or blocked. Monitoring does not start automatically after reboot or process termination. Explicit Stop saves current usage; an abrupt process kill can lose the last checkpoint (normally a few seconds).
+
+On Android 14+ the app declares a `specialUse` foreground service. Google Play distribution requires review of that use case.
