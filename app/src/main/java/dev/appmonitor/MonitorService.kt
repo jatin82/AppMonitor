@@ -2,6 +2,8 @@ package dev.appmonitor
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -23,6 +25,7 @@ internal data class MonitorStatus(val running: Boolean = false, val message: Int
 class MonitorService : Service() {
     companion object {
         internal const val STOP = "dev.appmonitor.STOP"
+        private const val REPOST = "dev.appmonitor.REPOST"
         private val state = MutableStateFlow(MonitorStatus())
         internal val status = state.asStateFlow()
     }
@@ -57,6 +60,12 @@ class MonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             finishMonitoring(null, flush = true)
+        } else if (intent?.action == REPOST) {
+            if (worker != null) {
+                getSystemService(NotificationManager::class.java).notify(1, notification())
+            } else {
+                stopSelf(startId)
+            }
         } else if (worker == null) {
             createChannel()
             val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
@@ -193,10 +202,17 @@ class MonitorService : Service() {
     }
 
     private fun notification(): Notification {
+        val repost = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, MonitorService::class.java).setAction(REPOST),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_monitor).setContentTitle(getString(R.string.notification_title))
             .setContentText(getString(R.string.notification_text))
             .setOngoing(true).setOnlyAlertOnce(true)
+            .setDeleteIntent(repost)
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return builder.build()
     }
