@@ -10,7 +10,13 @@ Open the project in Android Studio with JDK 17 and Android SDK Platform 36. To b
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
 ```
 
-Install the debug build on a connected test device with `.\gradlew.bat :app:installDebug`. Since `MainActivity` omits the launcher intent filter, open it via ADB (`adb shell am start -n dev.appmonitor/.MainActivity`) or another app.
+Install the debug build on a connected test device with `.\gradlew.bat :app:installDebug`. Since `MainActivity` omits the launcher intent filter, open it via ADB or another app:
+
+```powershell
+adb -s 192.168.137.4:34783 shell am start -n dev.appmonitor/.MainActivity
+```
+
+(Replace the device serial or omit `-s <serial>` if only one device is connected.)
 
 Enter the configured admin password to open AppMonitor. The controls lock again when you leave the app, including to visit system Settings. Rotating the screen does not end an unlocked session. The app verifies the password locally against a fixed salted hash; the plaintext password is not bundled. Locking does not stop monitoring, and the notification's **Stop monitoring** action remains available without unlocking.
 
