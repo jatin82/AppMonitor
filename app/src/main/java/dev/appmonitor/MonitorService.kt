@@ -36,6 +36,7 @@ class MonitorService : Service() {
     private val overlay by lazy { LimitOverlay(this) }
     private var worker: Job? = null
     private var syncJob: Job? = null
+    private var pushJob: Job? = null
     private var foregroundStarted = false
     private var window: UsageWindow? = null
     private var latest: DailyTotals? = null
@@ -65,6 +66,7 @@ class MonitorService : Service() {
             if (foregroundStarted) {
                 pauseEnforcement(null, flush = true)
                 ensureSyncLoop()
+                ensurePushLoop()
             } else {
                 finishMonitoring(null, flush = true)
             }
@@ -78,6 +80,7 @@ class MonitorService : Service() {
             store.setMonitoringEnabled(true)
             startEnforcement()
             ensureSyncLoop()
+            ensurePushLoop()
         }
         return START_NOT_STICKY
     }
@@ -112,6 +115,17 @@ class MonitorService : Service() {
         }
     }
 
+    private fun ensurePushLoop() {
+        if (pushJob?.isActive == true) return
+        pushJob = scope.launch {
+            while (isActive) {
+                delay(ControlSync.PUSH_INTERVAL_MS)
+                save()
+                ControlSync.pushCurrent(this@MonitorService)
+            }
+        }
+    }
+
     private fun startEnforcement() {
         if (worker?.isActive == true) return
         state.value = MonitorStatus(running = true)
@@ -134,12 +148,15 @@ class MonitorService : Service() {
                     val elapsed = SystemClock.elapsedRealtime()
                     val zone = ZoneId.systemDefault()
                     val locked = currentLocked()
+                    minutes = store.limits().filterKeys { it in apps }
                     if (window == null || now < lastWall || abs((now - lastWall) - (elapsed - lastElapsed)) > 5_000) {
                         val history = withContext(Dispatchers.IO) { source.read(now - 300_000, now) }
                         if (history == null) { finishMonitoring(R.string.events_unavailable); return@launch }
                         seed(now, zone, history, locked)
                     } else {
-                        checkNotNull(window).setLocked(locked)
+                        val activeWindow = checkNotNull(window)
+                        activeWindow.setLocked(locked)
+                        activeWindow.setLimits(minutes.mapValues { it.value * 60_000L })
                     }
                     val from = checkNotNull(window).queryFrom
                     val changes = withContext(Dispatchers.IO) { source.read(from, now) }
@@ -244,6 +261,8 @@ class MonitorService : Service() {
     private fun finishMonitoring(reason: Int?, flush: Boolean = false) {
         syncJob?.cancel()
         syncJob = null
+        pushJob?.cancel()
+        pushJob = null
         pauseEnforcement(reason, flush)
         foregroundStarted = false
         stopForeground(STOP_FOREGROUND_REMOVE)

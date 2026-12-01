@@ -17,7 +17,7 @@ internal data class DailyTotals(val day: LocalDate, val used: Map<String, Long>)
 
 internal class UsageTracker(
     start: Long,
-    val limits: Map<String, Long>,
+    var limits: Map<String, Long>,
     totals: DailyTotals,
     private var screenOn: Boolean,
     private var unlocked: Boolean,
@@ -89,6 +89,10 @@ internal class UsageWindow(private val settled: UsageTracker) {
 
     fun setLocked(packages: Set<String>) {
         settled.locked = packages
+    }
+
+    fun setLimits(newLimits: Map<String, Long>) {
+        settled.limits = newLimits
     }
 
     fun evaluate(now: Long, zone: ZoneId, changes: List<UsageChange>): UsageTracker {

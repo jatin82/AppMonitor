@@ -25,10 +25,14 @@ class ControlSyncTest {
 
     @Test
     fun buildsExpectedUploadJsonPayload() {
+        val apps = linkedMapOf(
+            "YouTube" to AppSyncEntry(usedMinutes = 12L, thresholdMinutes = 30),
+            "Clock" to AppSyncEntry(usedMinutes = 0L, thresholdMinutes = null),
+        )
         val json = JSONObject(
             ControlSync.buildUploadPayload(
                 "am_SM-A346E.json",
-                ControlState(monitor = false, settings = true, playStore = false),
+                ControlState(monitor = false, settings = true, playStore = false, apps = apps),
             )
         )
         assertEquals("am_SM-A346E.json", json.getString("fileName"))
@@ -37,24 +41,81 @@ class ControlSyncTest {
         assertEquals("false", content.getString("monitor"))
         assertEquals("true", content.getString("settings"))
         assertEquals("false", content.getString("playStore"))
+        val appsJson = content.getJSONObject("apps")
+        assertEquals("12", appsJson.getJSONObject("YouTube").getString("used"))
+        assertEquals("30", appsJson.getJSONObject("YouTube").getString("threshold"))
+        assertEquals("0", appsJson.getJSONObject("Clock").getString("used"))
+        assertTrue(appsJson.getJSONObject("Clock").isNull("threshold"))
     }
 
     @Test
     fun parsesDirectAndWrappedDownloadResponses() {
         val direct = """{"monitor":"false","settings":"true","playStore":"false"}"""
         assertEquals(
-            ControlState(monitor = false, settings = true, playStore = false),
+            ControlState(monitor = false, settings = true, playStore = false, apps = null),
             ControlSync.parseDownloadedControls(direct),
         )
 
-        val wrapped = """{"fileName":"am_SM-A346E_id.json","parent":"device","content":{"monitor":true,"settings":false,"playStore":"true"}}"""
+        val wrapped = """{
+            "fileName":"am_SM-A346E.json",
+            "parent":"device",
+            "content":{
+                "monitor":true,
+                "settings":false,
+                "playStore":"true",
+                "apps":{
+                    "YouTube":{"used":"5","threshold":"15"},
+                    "Clock":{"used":"0","threshold":null}
+                }
+            }
+        }"""
+        val parsed = ControlSync.parseDownloadedControls(wrapped)
+        assertNotNull(parsed)
+        assertEquals(true, parsed!!.monitor)
+        assertEquals(false, parsed.settings)
+        assertEquals(true, parsed.playStore)
         assertEquals(
-            ControlState(monitor = true, settings = false, playStore = true),
-            ControlSync.parseDownloadedControls(wrapped),
+            mapOf(
+                "YouTube" to AppSyncEntry(usedMinutes = 5L, thresholdMinutes = 15),
+                "Clock" to AppSyncEntry(usedMinutes = 0L, thresholdMinutes = null),
+            ),
+            parsed.apps,
         )
 
         assertNull(ControlSync.parseDownloadedControls("""{"monitor":"true"}"""))
         assertNull(ControlSync.parseDownloadedControls("not-json"))
+    }
+
+    @Test
+    fun snapshotsAllEligibleAppsInMinutesAndAppliesRemoteThresholds() {
+        val eligible = listOf(
+            AppChoice("com.google.android.youtube", "YouTube"),
+            AppChoice("com.google.android.deskclock", "Clock"),
+        )
+        val snapshot = ControlSync.buildAppsSnapshot(
+            eligible = eligible,
+            limitsMinutes = mapOf("com.google.android.youtube" to 20),
+            usedMillis = mapOf("com.google.android.youtube" to 125_000L),
+        )
+        assertEquals(
+            mapOf(
+                "YouTube" to AppSyncEntry(usedMinutes = 2L, thresholdMinutes = 20),
+                "Clock" to AppSyncEntry(usedMinutes = 0L, thresholdMinutes = null),
+            ),
+            snapshot,
+        )
+
+        val store = LocalStore(RuntimeEnvironment.getApplication())
+        store.setLimit("com.google.android.deskclock", 10)
+        ControlSync.applyRemoteThresholds(
+            eligible = eligible,
+            remoteApps = mapOf(
+                "YouTube" to AppSyncEntry(usedMinutes = 2L, thresholdMinutes = 45),
+                "Clock" to AppSyncEntry(usedMinutes = 0L, thresholdMinutes = null),
+            ),
+            store = store,
+        )
+        assertEquals(mapOf("com.google.android.youtube" to 45), store.limits())
     }
 
     @Test

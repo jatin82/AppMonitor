@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
                     synced?.let {
                         settingsLocked = it.settings
                         playStoreLocked = it.playStore
+                        limits = store.limits()
                     }
                 }
                 Surface(Modifier.fillMaxSize()) {
@@ -206,6 +207,7 @@ class MainActivity : ComponentActivity() {
                         store.setLimit(app.pkg, minutes)
                         limits = store.limits()
                         editing = null
+                        ControlSync.pushAsync(this@MainActivity, store.controls())
                     }
                 }
             }

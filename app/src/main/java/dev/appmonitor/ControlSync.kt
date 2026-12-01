@@ -7,6 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +20,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+internal data class AppSyncEntry(
+    val usedMinutes: Long,
+    val thresholdMinutes: Int?,
+)
+
 internal data class ControlState(
     val monitor: Boolean,
     val settings: Boolean,
     val playStore: Boolean,
+    val apps: Map<String, AppSyncEntry>? = null,
 )
 
 internal object ControlSync {
@@ -30,6 +37,7 @@ internal object ControlSync {
     private const val PARENT = "device"
     private const val TIMEOUT_MS = 10_000
     internal const val POLL_INTERVAL_MS = 30_000L
+    internal const val PUSH_INTERVAL_MS = 60 * 60 * 1_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
@@ -49,8 +57,17 @@ internal object ControlSync {
         return "$BASE_URL/download/$encoded?parent=$PARENT"
     }
 
-    internal fun buildUploadPayload(fileName: String, state: ControlState): String =
-        JSONObject()
+    internal fun buildUploadPayload(fileName: String, state: ControlState): String {
+        val appsJson = JSONObject()
+        state.apps.orEmpty().forEach { (appName, entry) ->
+            appsJson.put(
+                appName,
+                JSONObject()
+                    .put("used", entry.usedMinutes.toString())
+                    .put("threshold", entry.thresholdMinutes?.toString() ?: JSONObject.NULL),
+            )
+        }
+        return JSONObject()
             .put("fileName", fileName)
             .put("parent", PARENT)
             .put(
@@ -58,9 +75,11 @@ internal object ControlSync {
                 JSONObject()
                     .put("monitor", state.monitor.toString())
                     .put("settings", state.settings.toString())
-                    .put("playStore", state.playStore.toString()),
+                    .put("playStore", state.playStore.toString())
+                    .put("apps", appsJson),
             )
             .toString()
+    }
 
     internal fun parseDownloadedControls(body: String): ControlState? {
         val root = try {
@@ -80,7 +99,71 @@ internal object ControlSync {
         val monitor = parseBooleanField(content, "monitor") ?: return null
         val settings = parseBooleanField(content, "settings") ?: return null
         val playStore = parseBooleanField(content, "playStore") ?: return null
-        return ControlState(monitor = monitor, settings = settings, playStore = playStore)
+        val appsObj = content.optJSONObject("apps")
+        val apps = appsObj?.let { obj ->
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val name = keys.next()
+                    val entry = obj.optJSONObject(name) ?: continue
+                    val used = parseLongField(entry, "used") ?: 0L
+                    val threshold = parseLongField(entry, "threshold")?.takeIf { it > 0L }?.coerceAtMost(1440L)?.toInt()
+                    put(name, AppSyncEntry(usedMinutes = used, thresholdMinutes = threshold))
+                }
+            }
+        }
+        return ControlState(monitor = monitor, settings = settings, playStore = playStore, apps = apps)
+    }
+
+    internal fun buildAppsSnapshot(
+        eligible: List<AppChoice>,
+        limitsMinutes: Map<String, Int>,
+        usedMillis: Map<String, Long>,
+    ): Map<String, AppSyncEntry> {
+        val result = LinkedHashMap<String, AppSyncEntry>(eligible.size)
+        for (app in eligible) {
+            val key = if (app.label !in result) app.label else "${app.label} (${app.pkg})"
+            val usedMinutes = (usedMillis[app.pkg] ?: 0L) / 60_000L
+            val thresholdMinutes = limitsMinutes[app.pkg]
+            result[key] = AppSyncEntry(usedMinutes = usedMinutes, thresholdMinutes = thresholdMinutes)
+        }
+        return result
+    }
+
+    internal fun applyRemoteThresholds(
+        eligible: List<AppChoice>,
+        remoteApps: Map<String, AppSyncEntry>,
+        store: LocalStore,
+    ) {
+        val byExactKey = mutableMapOf<String, String>()
+        val byLowerLabel = mutableMapOf<String, String>()
+        for (app in eligible) {
+            if (app.label !in byExactKey) {
+                byExactKey[app.label] = app.pkg
+            } else {
+                byExactKey["${app.label} (${app.pkg})"] = app.pkg
+            }
+            byExactKey.putIfAbsent(app.pkg, app.pkg)
+            byLowerLabel.putIfAbsent(app.label.lowercase(), app.pkg)
+        }
+        for ((key, entry) in remoteApps) {
+            val pkg = byExactKey[key] ?: byLowerLabel[key.lowercase()] ?: continue
+            val minutes = entry.thresholdMinutes?.takeIf { it > 0 }?.coerceIn(1, 1440)
+            store.setLimit(pkg, minutes)
+        }
+    }
+
+    private fun parseLongField(obj: JSONObject, key: String): Long? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        return when (val value = obj.opt(key)) {
+            is Number -> value.toLong()
+            is String -> {
+                val trimmed = value.trim()
+                if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) null
+                else trimmed.toLongOrNull()
+            }
+            else -> null
+        }
     }
 
     private fun parseBooleanField(obj: JSONObject, key: String): Boolean? {
@@ -97,13 +180,37 @@ internal object ControlSync {
     }
 
     internal fun pushAsync(context: Context, state: ControlState) {
+        val appContext = context.applicationContext
         val version = localVersion.incrementAndGet()
         syncedState.value = state
         scope.launch {
             mutex.withLock {
                 // If a newer local edit already occurred, skip uploading the stale snapshot.
                 if (localVersion.get() != version) return@withLock
-                pushBlocking(fileName(), state)
+                val store = LocalStore(appContext)
+                val eligible = appContext.eligibleApps()
+                val appsSnapshot = buildAppsSnapshot(
+                    eligible = eligible,
+                    limitsMinutes = store.limits(),
+                    usedMillis = store.totals(LocalDate.now()).used,
+                )
+                pushBlocking(fileName(), state.copy(apps = appsSnapshot))
+            }
+        }
+    }
+
+    internal suspend fun pushCurrent(context: Context): Boolean {
+        val appContext = context.applicationContext
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val store = LocalStore(appContext)
+                val state = store.controls()
+                val appsSnapshot = buildAppsSnapshot(
+                    eligible = appContext.eligibleApps(),
+                    limitsMinutes = store.limits(),
+                    usedMillis = store.totals(LocalDate.now()).used,
+                )
+                pushBlocking(fileName(), state.copy(apps = appsSnapshot))
             }
         }
     }
@@ -115,7 +222,9 @@ internal object ControlSync {
                 val versionBefore = localVersion.get()
                 val remote = fetchBlocking(fileName()) ?: return@withLock null
                 if (localVersion.get() != versionBefore) return@withLock null
-                LocalStore(appContext).applyControls(remote)
+                val store = LocalStore(appContext)
+                store.applyControls(remote)
+                remote.apps?.let { applyRemoteThresholds(appContext.eligibleApps(), it, store) }
                 syncedState.value = remote
                 remote
             }
